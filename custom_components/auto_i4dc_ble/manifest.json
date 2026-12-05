@@ -1,0 +1,17 @@
+{
+  "domain": "auto_i4dc_ble",
+  "name": "Auto i4dc BLE",
+  "version": "0.1.2",
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "iot_class": "local_push",
+  "integration_type": "device",
+  "requirements": [],
+  "codeowners": [
+    "@niki11euro"
+  ],
+  "documentation": "https://github.com/niki11euro/home-assistant-auto-i4dc-ble",
+  "issue_tracker": "https://github.com/niki11euro/home-assistant-auto-i4dc-ble/issues"
+}

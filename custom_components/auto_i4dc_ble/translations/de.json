@@ -1,0 +1,84 @@
+{
+  "title": "Auto i4dc BLE",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Auto i4dc BLE",
+        "description": "Zwei iBeacon-Identitäten über vorhandene Home-Assistant-Empfänger beobachten. Private Kennungen werden nur lokal konfiguriert. Diese Integration steuert kein Garagentor.",
+        "data": {
+          "address": "Bluetooth-Adresse des Senders",
+          "absence_timeout": "Abwesenheitsfrist (10–30 Sekunden)",
+          "auto_uuid": "Auto – iBeacon-UUID",
+          "auto_major": "Auto – Major",
+          "auto_minor": "Auto – Minor",
+          "kombi_uuid": "Kombi – iBeacon-UUID",
+          "kombi_major": "Kombi – Major",
+          "kombi_minor": "Kombi – Minor"
+        }
+      },
+      "reconfigure": {
+        "title": "Private Geräteparameter aktualisieren",
+        "description": "Zwei iBeacon-Identitäten über vorhandene Home-Assistant-Empfänger beobachten. Private Kennungen werden nur lokal konfiguriert. Diese Integration steuert kein Garagentor.",
+        "data": {
+          "address": "Bluetooth-Adresse des Senders",
+          "absence_timeout": "Abwesenheitsfrist (10–30 Sekunden)",
+          "auto_uuid": "Auto – iBeacon-UUID",
+          "auto_major": "Auto – Major",
+          "auto_minor": "Auto – Minor",
+          "kombi_uuid": "Kombi – iBeacon-UUID",
+          "kombi_major": "Kombi – Major",
+          "kombi_minor": "Kombi – Minor"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Auto i4dc BLE ist bereits eingerichtet.",
+      "unique_id_mismatch": "Die Bluetooth-Adresse muss zum bestehenden Gerät gehören."
+    },
+    "error": {
+      "invalid_configuration": "Die privaten Geräteparameter sind unvollständig oder ungültig."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Auto i4dc BLE einstellen",
+        "description": "Für die Park-Sendeblöcke alle 5 Sekunden werden 30 Sekunden empfohlen. Beim Speichern startet die Empfängerintegration neu; beide Tracker initialisieren sich erneut aus neuen Paketen.",
+        "data": {
+          "absence_timeout": "Abwesenheitsfrist (10–30 Sekunden)",
+          "auto_uuid": "Auto – iBeacon-UUID",
+          "auto_major": "Auto – Major",
+          "auto_minor": "Auto – Minor",
+          "kombi_uuid": "Kombi – iBeacon-UUID",
+          "kombi_major": "Kombi – Major",
+          "kombi_minor": "Kombi – Minor"
+        }
+      }
+    },
+    "error": {
+      "invalid_configuration": "Die privaten Bluetooth- oder Beaconwerte sind unvollständig oder ungültig."
+    }
+  },
+  "entity": {
+    "device_tracker": {
+      "auto": {
+        "name": "Auto"
+      },
+      "kombi": {
+        "name": "Kombi"
+      }
+    }
+  },
+  "services": {
+    "get_status": {
+      "name": "Empfangsstatus abrufen",
+      "description": "Liest aktive Version, Rohdaten-Unterstützung, Paketzähler, originale Empfangszeiten, Cache und Initialisierung der Tracker. Die Aktion ändert keinen Zustand.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationseintrag",
+          "description": "Optional; andernfalls werden alle Auto-i4dc-BLE-Empfänger ausgegeben."
+        }
+      }
+    }
+  }
+}

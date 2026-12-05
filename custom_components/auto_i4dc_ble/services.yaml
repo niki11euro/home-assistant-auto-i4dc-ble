@@ -1,0 +1,7 @@
+get_status:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: auto_i4dc_ble
