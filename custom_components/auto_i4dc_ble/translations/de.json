@@ -43,7 +43,7 @@
     "step": {
       "init": {
         "title": "Auto i4dc BLE einstellen",
-        "description": "30 Sekunden Abwesenheitsfrist werden für die Park-Sendeblöcke alle 10 Sekunden empfohlen. Erweiterte Protokollierung ist standardmäßig aus und lässt sich ohne Empfänger-Neustart umschalten. Änderungen der Geräteparameter starten die Empfängerintegration neu.",
+        "description": "30 Sekunden Abwesenheitsfrist werden für die Park-Sendeblöcke alle 10 Sekunden empfohlen. Protokollierung und Empfängerausschlüsse lassen sich ohne Empfänger-Neustart umschalten. Änderungen der Geräteparameter starten die Empfängerintegration neu.",
         "data": {
           "absence_timeout": "Abwesenheitsfrist (10–30 Sekunden)",
           "auto_uuid": "Auto – iBeacon-UUID",
@@ -52,10 +52,12 @@
           "kombi_uuid": "Kombi – iBeacon-UUID",
           "kombi_major": "Kombi – Major",
           "kombi_minor": "Kombi – Minor",
-          "advanced_logging": "Erweiterte Protokollierung einschalten"
+          "advanced_logging": "Erweiterte Protokollierung einschalten",
+          "excluded_scanners": "Ausgeschlossene BLE-Empfänger"
         },
         "data_description": {
-          "advanced_logging": "Protokolliert alle von HA empfangenen und validierten Rohdatenmeldungen, je Empfänger Empfang/Timeout und die globale Anwesenheit. Lokal rotierend bis 15 MiB; Ausschalten beendet neue Aufzeichnungen, löscht aber keine Dateien. Keine Änderung der Anwesenheitsregeln oder Torsteuerung."
+          "advanced_logging": "Protokolliert alle von HA empfangenen und validierten Rohdatenmeldungen, je Empfänger Empfang/Timeout und die globale Anwesenheit. Lokal rotierend bis 15 MiB; Ausschalten beendet neue Aufzeichnungen, löscht aber keine Dateien. Keine Änderung der Anwesenheitsregeln oder Torsteuerung.",
+          "excluded_scanners": "Diese Quellen werden nur in dieser Integration nicht für Anwesenheit oder Initialisierung verwendet. Andere Bluetooth-Funktionen bleiben unverändert. Offline konfigurierte Ausschlüsse bleiben auswählbar. Bei erweiterter Protokollierung bleiben gültige Empfänge als ignoriert sichtbar."
         }
       }
     },

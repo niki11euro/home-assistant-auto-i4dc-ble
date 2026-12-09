@@ -20,6 +20,14 @@ Vor dem ersten Update einer alten privaten Fassung muss ein Administrator die bi
 
 Die Integration beobachtet rohe Bluetooth-Werbepakete. Zwei vollständige iBeacon-Identitäten werden getrennt behandelt. Unbestätigte oder alte Pakete dürfen keine Anwesenheit vortäuschen. Die Integration betätigt keine Garage und verbindet sich nicht aktiv mit dem Sender.
 
+## BLE-Empfänger gezielt ausschließen
+
+In den **Optionen** können unter **Ausgeschlossene BLE-Empfänger** einzelne Quellen für diese Integration abgewählt werden. Die Auswahl zeigt die von HA bekannten Scannernamen mit Quellen-ID; bereits gespeicherte Ausschlüsse bleiben auch bei einem gerade nicht verfügbaren Scanner erhalten. Standardmäßig ist keine Quelle ausgeschlossen. Die privaten Quellen-IDs werden ausschließlich im lokalen Konfigurationseintrag gespeichert.
+
+Ausgeschlossene Empfänger tragen weder über Live-Rohpakete noch über Scanner-Snapshots oder die Initialisierung aus Empfängeraktivität zur Anwesenheit bei. Die Bluetooth-Empfänger selbst, andere Integrationen und deren Einstellungen werden nicht verändert. Filteränderungen werden ohne Neuladen angewendet und erhalten die Beobachtungen weiterhin zugelassener Quellen. Entfällt die letzte verwertbare Paketquelle, beginnt der betroffene Tracker mit `unknown`; ein alter Cache erzeugt keine neue Heimkehr. Nach dem Wiederzulassen einer Quelle zählen erst Pakete, die nach dieser Änderung tatsächlich empfangen wurden.
+
+Mit eingeschalteter erweiterter Protokollierung bleiben validierte neue Empfänge ausgeschlossener Quellen als `reception` mit `ignored: true`, `excluded: true` und `reason: excluded_scanner` sichtbar. Sie erzeugen keine Source-HOME-, Ankunfts- oder Anwesenheitsmeldung. So lässt sich ihre Reichweite weiter vergleichen, ohne sie zur Anwesenheitserkennung zu verwenden. Der Filter verändert keine Torsteuerung oder Geräte-/Entitätsidentitäten.
+
 ## Optionale erweiterte Protokollierung
 
 Unter **Einstellungen → Geräte & Dienste → Auto i4dc BLE → Optionen** lässt sich **Erweiterte Protokollierung einschalten** aktivieren. Sie ist standardmäßig ausgeschaltet. Das Umschalten allein setzt die Anwesenheitserkennung nicht zurück und startet den Empfänger nicht neu.

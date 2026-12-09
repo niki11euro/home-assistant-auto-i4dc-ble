@@ -57,5 +57,9 @@ class ArrivalLog:
         """Return copies so diagnostic readers cannot change retained evidence."""
         return [dict(row) for row in self._history]
 
+    def discard_sources(self, sources: set[str] | frozenset[str]) -> None:
+        """Do not keep a newly excluded receiver as the tracker's last arrival."""
+        self._history = deque((row for row in self._history if row["source"] not in sources), maxlen=MAX_ARRIVAL_HISTORY)
+
     def last(self, beacon: str) -> dict[str, Any] | None:
         return next((dict(row) for row in reversed(self._history) if row["beacon"] == beacon), None)

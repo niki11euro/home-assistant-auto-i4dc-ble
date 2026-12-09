@@ -5,9 +5,20 @@ import re
 from uuid import UUID
 
 from .policy import BeaconIdentity
+from .const import CONF_EXCLUDED_SCANNERS
 
 FIELDS = ("address", "auto_uuid", "auto_major", "auto_minor", "kombi_uuid", "kombi_major", "kombi_minor")
 MAC = re.compile(r"^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$")
+
+
+def read_excluded_scanners(data):
+    """Keep private source IDs in native options, never in distributed code."""
+    values = data.get(CONF_EXCLUDED_SCANNERS, [])
+    if not isinstance(values, (list, tuple, set, frozenset)) or len(values) > 64:
+        raise ValueError("Excluded scanners must be a list of at most 64 source IDs")
+    if any(not isinstance(value, str) or not value or len(value) > 128 or not value.isprintable() for value in values):
+        raise ValueError("Invalid excluded scanner source ID")
+    return frozenset(values)
 
 
 def normalize_address(value):

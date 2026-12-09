@@ -19,7 +19,7 @@ from .arrival_logging import ArrivalLog, MAX_ARRIVAL_HISTORY
 from .const import CONF_ADVANCED_LOGGING, CONF_TIMEOUT, DEFAULT_TIMEOUT, IMPLEMENTATION_ID, POLL_INTERVAL, VERSION
 from .debug_storage import DebugLogStorage
 from .policy import BeaconPresencePolicy, parse_raw_advertisement
-from .settings import read_settings
+from .settings import read_excluded_scanners, read_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +43,7 @@ class AutoI4DCBLECoordinator:
             address=address, identities=identities,
             timeout=entry.options.get(CONF_TIMEOUT, entry.data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)),
             clock=bluetooth.MONOTONIC_TIME,
+            excluded_sources=read_excluded_scanners(values),
         )
         self._active = False
         self._unsubscribers: list[Callable[[], None]] = []
@@ -59,10 +60,13 @@ class AutoI4DCBLECoordinator:
         self._debug_sources: dict[tuple[str, str], dict[str, Any]] = {}
         self._scanner_names: dict[str, str | None] = {}
         self._flush_task = None
+        self._ignored_stamps: dict[tuple[str, str], float] = {}
+        self._ignored_source_stamps: dict[str, float] = {}
+        self._ignored_paths: Counter[str] = Counter()
 
     @callback
     def async_apply_logging_options(self) -> bool:
-        """Apply a diagnostic-only option in place; receiver changes still reload."""
+        """Apply logging/filter options in place; identity/timeout changes reload."""
         values = {**self.entry.data, **self.entry.options}
         address, identities = read_settings(values)
         if (
@@ -71,7 +75,8 @@ class AutoI4DCBLECoordinator:
             or values.get(CONF_TIMEOUT, DEFAULT_TIMEOUT) != self.policy.timeout
         ):
             return False
-        if self.arrival_log.set_enabled(values.get(CONF_ADVANCED_LOGGING, False) is True):
+        logging_changed = self.arrival_log.set_enabled(values.get(CONF_ADVANCED_LOGGING, False) is True)
+        if logging_changed:
             enabled = self.arrival_log.enabled
             if not enabled:
                 self._debug_event("logging_disabled")
@@ -79,6 +84,19 @@ class AutoI4DCBLECoordinator:
             self._debug_sources.clear()
             if enabled:
                 self._debug_event("logging_enabled", states=dict(self._published_states))
+        filter_changed = self.policy.set_excluded_sources(read_excluded_scanners(values))
+        if filter_changed:
+            self.arrival_log.discard_sources(self.policy.excluded_sources)
+            self._debug_sources = {
+                identity: observation for identity, observation in self._debug_sources.items()
+                if identity[1] not in self.policy.excluded_sources
+            }
+            self._debug_event("scanner_filter_changed", excluded_sources=sorted(self.policy.excluded_sources))
+            old_states = dict(self._published_states)
+            self._async_publish_changes(reason="scanner_filter_changed")
+            if old_states != self._published_states:
+                return True  # State notification already includes any new attributes.
+        if logging_changed or filter_changed:
             for listener in tuple(self._listeners):
                 listener()
         return True
@@ -186,6 +204,28 @@ class AutoI4DCBLECoordinator:
                     source=source, scanner_name=self._scanner_name(source),
                     received_at=received_at, packet_time=float(stamp), rssi=rssi, path=path,
                 )
+        elif self.debug_log.enabled and isinstance(source, str) and source in self.policy.excluded_sources:
+            self._debug_ignored_receive(address=address, source=source, raw=raw, stamp=stamp, rssi=rssi, path=path)
+
+    def _debug_ignored_receive(self, *, address: Any, source: str, raw: Any, stamp: Any, rssi: Any, path: str) -> None:
+        """Keep valid excluded reception evidence without feeding any presence path."""
+        key = self.policy.inspect_raw(address=address, source=source, raw=raw, received_at=stamp, rssi=rssi)
+        if key is None:
+            return
+        identity = (key, source)
+        if stamp <= self._ignored_stamps.get(identity, -1) or stamp < self._ignored_source_stamps.get(source, stamp):
+            return
+        if source not in self._ignored_source_stamps and len(self._ignored_source_stamps) >= self.policy.max_sources:
+            oldest = min(self._ignored_source_stamps, key=self._ignored_source_stamps.__getitem__)
+            self._ignored_source_stamps.pop(oldest)
+            self._ignored_stamps = {item: value for item, value in self._ignored_stamps.items() if item[1] != oldest}
+        self._ignored_stamps[identity] = float(stamp)
+        self._ignored_source_stamps[source] = float(stamp)
+        self._ignored_paths[path] += 1
+        self._debug_event(
+            "reception", timestamp=stamp, beacon=key, source=source, scanner_name=self._scanner_name(source),
+            packet_time=stamp, rssi=rssi, path=path, ignored=True, excluded=True, reason="excluded_scanner",
+        )
 
     def _scanner_name(self, source: str) -> str | None:
         """Use only HA's explicit source mapping; never infer a device from a MAC."""
@@ -350,7 +390,7 @@ class AutoI4DCBLECoordinator:
         self.policy.bootstrap_tick(observations)
 
     @callback
-    def _async_publish_changes(self) -> None:
+    def _async_publish_changes(self, *, reason: str | None = None) -> None:
         """Write only actual presence changes, never every 50-ms packet."""
         states = {key: self.policy.state(key) for key in self.policy.identities}
         if states == self._published_states:
@@ -358,12 +398,12 @@ class AutoI4DCBLECoordinator:
         if self.debug_log.enabled:
             for key, state in states.items():
                 if state != self._published_states[key]:
-                    reason = "accepted_raw_packet" if state == "home" else "absence_timeout"
-                    if state == "not_home" and not self.policy.snapshot()["beacons"][key]["ever_seen"]:
-                        reason = "receiver_activity_absence_baseline"
+                    state_reason = reason or ("accepted_raw_packet" if state == "home" else "absence_timeout")
+                    if reason is None and state == "not_home" and not self.policy.snapshot()["beacons"][key]["ever_seen"]:
+                        state_reason = "receiver_activity_absence_baseline"
                     self._debug_event(
                         "presence", beacon=key, previous=self._published_states[key], state=state,
-                        reason=reason, derived=state == "not_home",
+                        reason=state_reason, derived=state == "not_home",
                     )
         self._published_states = states
         for listener in tuple(self._listeners):
@@ -381,7 +421,7 @@ class AutoI4DCBLECoordinator:
         )
         arrivals = self.arrival_log.history()
         debug_status = self.debug_log.snapshot(limit=0)
-        sources = sorted(set(self._source_status) | bootstrap_sources | {row["source"] for row in arrivals})
+        sources = sorted(set(self._source_status) | bootstrap_sources | {row["source"] for row in arrivals} | self.policy.excluded_sources)
         aliases = {source: f"scanner_{index}" for index, source in enumerate(sources, 1)}
 
         def source_name(source: str) -> str:
@@ -424,6 +464,11 @@ class AutoI4DCBLECoordinator:
                 for row in self._cache
             ],
             "accepted_paths": dict(self._paths),
+            "ignored_paths": dict(self._ignored_paths),
+            "scanner_filter": {
+                "excluded_sources": [source_name(source) for source in sorted(self.policy.excluded_sources)],
+                "scope": "this_integration_only",
+            },
             "poll_errors": self._poll_errors,
             "last_poll_time": self._last_poll,
             "advanced_logging": {

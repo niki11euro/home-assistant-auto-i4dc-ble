@@ -1,3 +1,9 @@
+# 0.1.4
+
+- Optionale Ausschlüsse einzelner BLE-Empfänger, standardmäßig leer; dynamische Auswahl aus HA-Scannernamen und Quellen-IDs einschließlich bereits konfigurierter Offlinequellen.
+- Einheitlicher Filter für Livepakete, Rohdaten-Snapshots und Initialisierungsnachweise. Änderungen erhalten erlaubte Beobachtungen; wieder zugelassene Quellen dürfen keinen älteren Cache als Heimkehr verwenden.
+- Erweiterte Diagnose protokolliert ausgeschlossene frische Empfänge weiterhin ausdrücklich als ignoriert. Andere Bluetooth-Funktionen, Geräteidentitäten und Torsteuerung bleiben unverändert.
+
 # 0.1.3
 
 - Optionale erweiterte Protokollierung, standardmäßig aus: alle von HA empfangenen und validierten Raw-Empfänge mit Quelle, Name, Zeit, RSSI und Empfangspfad sowie je Quelle abgeleitete Abwesenheits-Timeouts und globale Anwesenheitswechsel.

@@ -82,6 +82,7 @@ class BeaconPresencePolicy:
         timeout: float = MAX_TIMEOUT,
         clock: Callable[[], float] = time.monotonic,
         max_sources: int = 64,
+        excluded_sources: set[str] | frozenset[str] | None = None,
     ) -> None:
         if not _finite_number(timeout) or not 1 <= timeout <= MAX_TIMEOUT:
             raise ValueError("timeout must be between 1 and 30 seconds")
@@ -100,6 +101,11 @@ class BeaconPresencePolicy:
         if not _finite_number(self.started_at) or self.started_at < 0:
             raise ValueError("clock must return a finite monotonic time")
         self.max_sources = max_sources
+        self._excluded_sources = self._validated_sources(excluded_sources if excluded_sources is not None else set())
+        self._source_accept_epochs: dict[str, float] = {
+            source: self.started_at for source in self._excluded_sources
+        }
+        self._source_epoch_floor = self.started_at
         self._observations: dict[str, dict[str, tuple[float, int]]] = {
             key: {} for key in self.identities
         }
@@ -115,6 +121,57 @@ class BeaconPresencePolicy:
         self.accepted = 0
         self.accepted_by_beacon: Counter[str] = Counter()
         self.rejected: Counter[str] = Counter()
+
+    def _validated_sources(self, sources: set[str] | frozenset[str]) -> frozenset[str]:
+        if (
+            not isinstance(sources, (set, frozenset))
+            or len(sources) > self.max_sources
+            or any(not isinstance(source, str) or not source or len(source) > 128 for source in sources)
+        ):
+            raise ValueError("Excluded scanner sources must be a bounded set of source IDs")
+        return frozenset(sources)
+
+    @property
+    def excluded_sources(self) -> frozenset[str]:
+        return self._excluded_sources
+
+    def _accept_epoch(self, source: str) -> float:
+        return max(self._source_epoch_floor, self._source_accept_epochs.get(source, self.started_at))
+
+    def set_excluded_sources(self, sources: set[str]) -> bool:
+        """Apply a filter in place, removing every influence of excluded scanners.
+
+        Re-allowing a scanner requires a genuinely newer packet. Epochs remain
+        bounded; compacted epochs become a conservative common time floor, so
+        dropping an old per-source entry can never make an old cache valid.
+        """
+        excluded = self._validated_sources(sources)
+        if excluded == self._excluded_sources:
+            return False
+        now = self.clock()
+        if not _finite_number(now) or now < self.started_at:
+            raise ValueError("clock must return a valid scanner-filter change time")
+        for source in excluded ^ self._excluded_sources:
+            self._source_accept_epochs[source] = now
+            self._bootstrap_windows.pop(source, None)
+        self._excluded_sources = excluded
+        while len(self._source_accept_epochs) > self.max_sources + len(excluded):
+            oldest = min(self._source_accept_epochs, key=self._source_accept_epochs.__getitem__)
+            self._source_epoch_floor = max(self._source_epoch_floor, self._source_accept_epochs.pop(oldest))
+        for source in excluded:
+            self._source_stamps.pop(source, None)
+            self._bootstrap_windows.pop(source, None)
+        for key, observations in self._observations.items():
+            previous = self._last_seen[key]
+            for source in excluded:
+                observations.pop(source, None)
+            self._last_seen[key] = max((value[0] for value in observations.values()), default=None)
+            proof = self._absence_proofs[key]
+            if (previous is not None and self._last_seen[key] is None) or (
+                proof is not None and proof["source"] in excluded
+            ):
+                self._absence_proofs[key] = None
+        return True
 
     def _reject(self, reason: str) -> bool:
         self.rejected[reason] += 1
@@ -154,31 +211,14 @@ class BeaconPresencePolicy:
         received packet initializes only its own tracker, without restoring a
         synthetic not_home -> home transition from a previous HA process.
         """
-        if packet_specific is not True:
-            return self._reject("merged_data")
-        if not isinstance(address, str) or address.upper() != self.address:
-            return self._reject("wrong_address")
-        if not isinstance(source, str) or not source or len(source) > 128:
-            return self._reject("invalid_source")
-        if not isinstance(rssi, int) or isinstance(rssi, bool) or not -126 <= rssi <= 20:
-            return self._reject("invalid_rssi")
-        if not _finite_number(received_at) or received_at <= 0:
-            return self._reject("invalid_time")
-        now = self.clock()
-        if not _finite_number(now) or received_at > now:
-            return self._reject("future_time")
-        if received_at <= self.started_at:
-            return self._reject("startup_cache")
-        if now - received_at >= self.timeout:
-            return self._reject("stale_time")
-        if not isinstance(manufacturer_data, Mapping):
-            return self._reject("invalid_manufacturer_data")
-        payload = manufacturer_data.get(APPLE_MANUFACTURER_ID)
-        if not isinstance(payload, bytes) or len(payload) != 23 or payload[:2] != b"\x02\x15":
-            return self._reject("not_ibeacon")
-        key = self._payload_keys.get(payload[2:22])
-        if key is None:
-            return self._reject("wrong_identity")
+        key, error = self._inspect_packet(
+            address=address, source=source, manufacturer_data=manufacturer_data,
+            received_at=received_at, rssi=rssi, packet_specific=packet_specific,
+        )
+        if error is not None:
+            return self._reject(error)
+        if source in self._excluded_sources:
+            return self._reject("excluded_source")
         previous = self._observations[key].get(source)
         if previous is not None and received_at <= previous[0]:
             return self._reject("duplicate_or_old")
@@ -195,6 +235,58 @@ class BeaconPresencePolicy:
         self.accepted += 1
         self.accepted_by_beacon[key] += 1
         return True
+
+    def _inspect_packet(
+        self, *, address: Any, source: Any, manufacturer_data: Any,
+        received_at: Any, rssi: Any, packet_specific: bool,
+    ) -> tuple[str | None, str | None]:
+        """Shared, side-effect-free packet validation; exclusion is separate."""
+        if packet_specific is not True:
+            return None, "merged_data"
+        if not isinstance(address, str) or address.upper() != self.address:
+            return None, "wrong_address"
+        if not isinstance(source, str) or not source or len(source) > 128:
+            return None, "invalid_source"
+        if not isinstance(rssi, int) or isinstance(rssi, bool) or not -126 <= rssi <= 20:
+            return None, "invalid_rssi"
+        if not _finite_number(received_at) or received_at <= 0:
+            return None, "invalid_time"
+        now = self.clock()
+        if not _finite_number(now) or received_at > now:
+            return None, "future_time"
+        if received_at <= self.started_at:
+            return None, "startup_cache"
+        if now - received_at >= self.timeout:
+            return None, "stale_time"
+        if not isinstance(manufacturer_data, Mapping):
+            return None, "invalid_manufacturer_data"
+        payload = manufacturer_data.get(APPLE_MANUFACTURER_ID)
+        if not isinstance(payload, bytes) or len(payload) != 23 or payload[:2] != b"\x02\x15":
+            return None, "not_ibeacon"
+        key = self._payload_keys.get(payload[2:22])
+        if key is None:
+            return None, "wrong_identity"
+        if received_at <= self._accept_epoch(source):
+            return None, "source_reconfigured_cache"
+        return key, None
+
+    def inspect_raw(
+        self, *, address: Any, source: Any, raw: Any, received_at: Any, rssi: Any,
+    ) -> str | None:
+        """Identify a fresh valid raw packet, even from an excluded scanner.
+
+        This never changes counters, packet history, bootstrap or presence. It
+        does not deduplicate diagnostic reads: the caller must use the original
+        (source, beacon, packet time) to avoid logging the same cache twice.
+        """
+        manufacturers = parse_raw_advertisement(raw)
+        if manufacturers is None:
+            return None
+        key, error = self._inspect_packet(
+            address=address, source=source, manufacturer_data=manufacturers,
+            received_at=received_at, rssi=rssi, packet_specific=True,
+        )
+        return key if error is None else None
 
     @property
     def bootstrap_needed(self) -> bool:
@@ -244,11 +336,17 @@ class BeaconPresencePolicy:
             if not isinstance(source, str) or not source or len(source) > 128:
                 self._bootstrap_rejected["invalid_source"] += 1
                 continue
+            if source in self._excluded_sources:
+                self._bootstrap_rejected["excluded_source"] += 1
+                continue
             if not isinstance(rssi, int) or isinstance(rssi, bool) or not -126 <= rssi <= 20:
                 self._bootstrap_rejected["invalid_rssi"] += 1
                 continue
             if not _finite_number(stamp) or not self.started_at < stamp <= now or stamp < self._bootstrap_epoch:
                 self._bootstrap_rejected["invalid_time"] += 1
+                continue
+            if stamp <= self._accept_epoch(source):
+                self._bootstrap_rejected["source_reconfigured_cache"] += 1
                 continue
             if now - stamp > BOOTSTRAP_MAX_PACKET_GAP:
                 self._bootstrap_rejected["stale_time"] += 1
