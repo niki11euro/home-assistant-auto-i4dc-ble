@@ -51,7 +51,17 @@ class AutoI4DCBLETracker(BaseScannerEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         # Reception times/counters are available on demand in get_status. Keeping
         # them out of entity attributes prevents recorder writes on every packet.
-        return {"absence_timeout": self.coordinator.policy.timeout, "packet_evidence": "raw_only"}
+        attributes = {"absence_timeout": self.coordinator.policy.timeout, "packet_evidence": "raw_only"}
+        if self.coordinator.arrival_log.enabled:
+            attributes["advanced_logging"] = True
+            if arrival := self.coordinator.arrival_log.last(self.key):
+                attributes.update({
+                    "last_arrival_source": arrival["source"],
+                    "last_arrival_scanner_name": arrival["scanner_name"],
+                    "last_arrival_at": arrival["received_at"],
+                    "last_arrival_rssi": arrival["rssi"],
+                })
+        return attributes
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

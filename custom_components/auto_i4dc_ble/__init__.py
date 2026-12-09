@@ -14,7 +14,7 @@ from homeassistant.exceptions import ConfigEntryError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SERVICE_GET_STATUS
+from .const import DOMAIN, SERVICE_GET_LOG, SERVICE_GET_STATUS
 from .coordinator import AutoI4DCBLECoordinator
 
 PLATFORMS = [Platform.DEVICE_TRACKER]
@@ -38,7 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator.async_start()
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:
-        coordinator.async_stop()
+        await coordinator.async_close()
         raise
     entries = hass.data.setdefault(DOMAIN, {})
     entries[entry.entry_id] = coordinator
@@ -61,11 +61,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             schema=probatio.Schema({probatio.Optional("config_entry_id"): cv.string}),
             supports_response=SupportsResponse.ONLY,
         )
+    if not hass.services.has_service(DOMAIN, SERVICE_GET_LOG):
+
+        async def async_get_log(call: ServiceCall) -> dict[str, Any]:
+            """Read recent optional debug events; never change reception or controls."""
+            current = hass.data.get(DOMAIN, {})
+            entry_id = call.data.get("config_entry_id")
+            limit = call.data.get("limit", 100)
+            if entry_id is not None:
+                if entry_id not in current:
+                    raise ServiceValidationError("Unknown Auto i4dc BLE config entry")
+                return current[entry_id].async_log(limit=limit)
+            return {"entries": {key: value.async_log(limit=limit) for key, value in current.items()}}
+
+        hass.services.async_register(
+            DOMAIN, SERVICE_GET_LOG, async_get_log,
+            schema=probatio.Schema({
+                probatio.Optional("config_entry_id"): cv.string,
+                probatio.Optional("limit", default=100): probatio.All(probatio.Coerce(int), probatio.Range(min=1, max=1000)),
+            }),
+            supports_response=SupportsResponse.ONLY,
+        )
     entry.async_on_unload(entry.add_update_listener(_async_update_options))
     return True
 
 
 async def _async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    # A diagnostic toggle must not reset the presence baseline or subscriptions.
+    if entry.runtime_data.async_apply_logging_options():
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -73,11 +97,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Do not leave polling timers or packet subscriptions behind."""
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    entry.runtime_data.async_stop()
+    await entry.runtime_data.async_close()
     entries = hass.data.get(DOMAIN, {})
     entries.pop(entry.entry_id, None)
     if not entries:
         hass.services.async_remove(DOMAIN, SERVICE_GET_STATUS)
+        hass.services.async_remove(DOMAIN, SERVICE_GET_LOG)
         hass.data.pop(DOMAIN, None)
     return True
 

@@ -20,6 +20,22 @@ Vor dem ersten Update einer alten privaten Fassung muss ein Administrator die bi
 
 Die Integration beobachtet rohe Bluetooth-Werbepakete. Zwei vollständige iBeacon-Identitäten werden getrennt behandelt. Unbestätigte oder alte Pakete dürfen keine Anwesenheit vortäuschen. Die Integration betätigt keine Garage und verbindet sich nicht aktiv mit dem Sender.
 
+## Optionale erweiterte Protokollierung
+
+Unter **Einstellungen → Geräte & Dienste → Auto i4dc BLE → Optionen** lässt sich **Erweiterte Protokollierung einschalten** aktivieren. Sie ist standardmäßig ausgeschaltet. Das Umschalten allein setzt die Anwesenheitserkennung nicht zurück und startet den Empfänger nicht neu.
+
+Die Diagnose protokolliert **alle von HA empfangenen und validierten Rohdatenmeldungen** für beide Beacons mit Quellen-ID, zugehörigem Bluetooth-Scannernamen, falls verfügbar, originaler Empfangszeit in UTC, monotoner Paketzeit, RSSI und Empfangspfad (`callback`, `poll` oder `bootstrap_target`). Eine Deduplizierung oder Nichtübermittlung durch Funkempfänger und Transport kann sie nicht rückgängig machen; sie erfasst daher nicht zwingend jedes physikalisch ausgesendete Funkpaket.
+
+Zusätzlich zeichnet sie je Quelle den ersten Empfang und eine nach der konfigurierten Abwesenheitsfrist abgeleitete Abwesenheit auf sowie globale Anwesenheitsänderungen. **`not_home` ist eine Timeout-Ableitung dieser Integration und keine Abwesenheitsmeldung des Senders oder Scanners.** Frische Rohdaten-Snapshots behalten ihre ursprüngliche Paketzeit; ein später Poll wird nicht als spätere Funkübertragung ausgegeben. Start-Caches, alte oder doppelte Pakete werden nicht als neue Empfänge protokolliert.
+
+Bei einer tatsächlich gemeldeten Änderung von `not_home` nach `home` merkt sich die Integration außerdem den ersten von HA akzeptierten Empfänger. Höchstens 20 solcher Ankünfte stehen in `auto_i4dc_ble.get_status`; die letzten Werte stehen an der jeweiligen Tracker-Entität als `last_arrival_*`. Startzustände `unknown → home` zählen nicht als Ankunft. Gemeint ist der erste **von HA akzeptierte** Empfänger, nicht zwingend der physikalisch früheste Funkempfang. Weitere Pakete aktualisieren diese Attribute nicht; es entstehen keine HA-Recorder-Schreibvorgänge pro Paket.
+
+Die Aktion `auto_i4dc_ble.get_log` liefert die letzten 1 bis 1000 Ereignisse aus dem Arbeitsspeicher (`limit`, standardmäßig 100). `get_status` zeigt Aufzeichnungsstatus, Queue-, Schreib- und Verlustzähler. Diese Informationen sind auch bei einer auf Warnungen begrenzten Log-Stufe abrufbar; die Integration verändert keine Logger-Einstellungen.
+
+Ereignisse werden asynchron gebündelt unter `<HA-Konfigurationsordner>/auto_i4dc_ble_debug/` in drei rotierende JSONL-Dateien à maximal 5 MiB geschrieben. Verzeichnis und Dateien sind auf `0700` beziehungsweise `0600` begrenzt. Ältere Dateien werden überschrieben. Die Queue ist auf 2000 Ereignisse, der RAM-Verlauf auf 1000 Ereignisse begrenzt; Überlauf und Schreibfehler erscheinen im Status als Zähler. Die BLE-Verarbeitung führt keine Dateioperationen aus und wartet nicht auf die Festplatte.
+
+Ausschalten beendet neue Aufzeichnungen; bestehende Logdateien und bereits vom HA-Recorder gespeicherte Ankunftsattribute bleiben erhalten. Neuladen oder ein HA-Neustart leert den RAM-Verlauf, nicht die lokalen Dateien. Die Ankunftsattribute werden beim Ausschalten entfernt. Die Protokollierung beeinflusst weder Anwesenheitsregeln noch Torsteuerung und verändert keine Geräte- oder Entitäts-IDs. Quellen-IDs, Scannernamen und Anwesenheitszeiten sind privat und gehören nicht in öffentliche Fehlerberichte oder GitHub. Heruntergeladene Integrationsdiagnosen enthalten keine Paketereignisse und anonymisieren Quellen-/Namensangaben der Ankunftsübersicht.
+
 ## Prüfung
 
 `python -m unittest discover -s tests -v` und `python -m compileall -q custom_components`. Die Tests verwenden ausschließlich künstliche Kennungen und keine echte Hardware.

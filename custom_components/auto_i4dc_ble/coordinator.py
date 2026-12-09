@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 import math
 from typing import Any
@@ -14,7 +15,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import CONF_TIMEOUT, DEFAULT_TIMEOUT, IMPLEMENTATION_ID, POLL_INTERVAL, VERSION
+from .arrival_logging import ArrivalLog, MAX_ARRIVAL_HISTORY
+from .const import CONF_ADVANCED_LOGGING, CONF_TIMEOUT, DEFAULT_TIMEOUT, IMPLEMENTATION_ID, POLL_INTERVAL, VERSION
+from .debug_storage import DebugLogStorage
 from .policy import BeaconPresencePolicy, parse_raw_advertisement
 from .settings import read_settings
 
@@ -34,7 +37,8 @@ class AutoI4DCBLECoordinator:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        address, identities = read_settings({**entry.data, **entry.options})
+        values = {**entry.data, **entry.options}
+        address, identities = read_settings(values)
         self.policy = BeaconPresencePolicy(
             address=address, identities=identities,
             timeout=entry.options.get(CONF_TIMEOUT, entry.data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)),
@@ -49,6 +53,35 @@ class AutoI4DCBLECoordinator:
         self._paths: Counter[str] = Counter()
         self._poll_errors = 0
         self._last_poll: float | None = None
+        self.arrival_log = ArrivalLog(enabled=values.get(CONF_ADVANCED_LOGGING, False) is True)
+        self.debug_log = DebugLogStorage(hass, entry.entry_id)
+        self.debug_log.set_enabled(self.arrival_log.enabled)
+        self._debug_sources: dict[tuple[str, str], dict[str, Any]] = {}
+        self._scanner_names: dict[str, str | None] = {}
+        self._flush_task = None
+
+    @callback
+    def async_apply_logging_options(self) -> bool:
+        """Apply a diagnostic-only option in place; receiver changes still reload."""
+        values = {**self.entry.data, **self.entry.options}
+        address, identities = read_settings(values)
+        if (
+            address != self.policy.address
+            or identities != self.policy.identities
+            or values.get(CONF_TIMEOUT, DEFAULT_TIMEOUT) != self.policy.timeout
+        ):
+            return False
+        if self.arrival_log.set_enabled(values.get(CONF_ADVANCED_LOGGING, False) is True):
+            enabled = self.arrival_log.enabled
+            if not enabled:
+                self._debug_event("logging_disabled")
+            self.debug_log.set_enabled(enabled)
+            self._debug_sources.clear()
+            if enabled:
+                self._debug_event("logging_enabled", states=dict(self._published_states))
+            for listener in tuple(self._listeners):
+                listener()
+        return True
 
     @callback
     def async_start(self) -> None:
@@ -68,6 +101,7 @@ class AutoI4DCBLECoordinator:
                 )
             )
             self._async_poll_cache()
+            self._debug_event("logging_started", states=dict(self._published_states))
         except Exception:
             self.async_stop()
             raise
@@ -79,6 +113,17 @@ class AutoI4DCBLECoordinator:
         while self._unsubscribers:
             self._unsubscribers.pop()()
         self._listeners.clear()
+
+    async def async_close(self) -> None:
+        """Stop observations before flushing the bounded queue on unload."""
+        self.async_stop()
+        self._debug_event("logging_stopped")
+        self.debug_log.set_enabled(False)
+        if self._flush_task is not None:
+            # A previously failed/cancelled flush must not block unloading.
+            # Do not cancel an executor write that may already be in progress.
+            await asyncio.gather(self._flush_task, return_exceptions=True)
+        await self.debug_log.async_close()
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -119,15 +164,101 @@ class AutoI4DCBLECoordinator:
             status["last_packet_time"] = (
                 stamp if isinstance(stamp, (float, int)) and not isinstance(stamp, bool) and math.isfinite(stamp) else None
             )
+        previous = (
+            {key: self.policy.state(key) for key in self.policy.identities}
+            if self.arrival_log.enabled else {}
+        )
+        counts = dict(self.policy.accepted_by_beacon) if self.arrival_log.enabled else {}
         if self.policy.receive_raw(address=address, source=source, raw=raw, received_at=stamp, rssi=rssi):
             self._paths[path] += 1
+            if self.arrival_log.enabled:
+                key = next(key for key in self.policy.identities if self.policy.accepted_by_beacon[key] > counts.get(key, 0))
+                self._debug_receive(key, source, stamp, rssi, path)
+            for key, state in previous.items():
+                current = self.policy.state(key)
+                if state != "not_home" or current != "home" or self._published_states[key] != "not_home":
+                    continue
+                # Preserve the packet's original reception time, including for
+                # a fresh raw scanner snapshot, rather than inventing poll time.
+                received_at = datetime.now(timezone.utc) - timedelta(seconds=max(0.0, self.policy.clock() - stamp))
+                self.arrival_log.record(
+                    beacon=key, previous_state=state, current_state=current,
+                    source=source, scanner_name=self._scanner_name(source),
+                    received_at=received_at, packet_time=float(stamp), rssi=rssi, path=path,
+                )
+
+    def _scanner_name(self, source: str) -> str | None:
+        """Use only HA's explicit source mapping; never infer a device from a MAC."""
+        if source in self._scanner_names:
+            return self._scanner_names[source]
+        name = None
+        try:
+            for scanner in bluetooth.async_current_scanners(self.hass):
+                if scanner.source == source:
+                    value = getattr(scanner, "name", None)
+                    name = value.strip() if isinstance(value, str) and value.strip() and value != source else None
+                    break
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+        if len(self._scanner_names) >= self.policy.max_sources:
+            self._scanner_names.pop(next(iter(self._scanner_names)))
+        self._scanner_names[source] = name
+        return name
+
+    def _debug_event(self, event: str, *, timestamp: float | None = None, **data: Any) -> None:
+        """Queue local diagnostics only; never perform file I/O in BLE callbacks."""
+        if not self.debug_log.enabled:
+            return
+        now = self.policy.clock()
+        stamp = now if timestamp is None else timestamp
+        utc = datetime.now(timezone.utc) - timedelta(seconds=max(0.0, now - stamp))
+        self.debug_log.append({"event": event, "timestamp": utc.isoformat(), **data})
+
+    def _debug_receive(self, key: str, source: str, stamp: float, rssi: int, path: str) -> None:
+        # A snapshot can arrive later than its original reception. Compare the
+        # incoming packet time first, or delayed polling could invent a gap.
+        self._debug_expire_sources(stamp)
+        identity = (key, source)
+        previous = self._debug_sources.get(identity)
+        name = self._scanner_name(source)
+        if previous is None or not previous["home"]:
+            self._debug_event(
+                "source_presence", timestamp=stamp, beacon=key, source=source, scanner_name=name,
+                previous="unobserved" if previous is None else "not_home", state="home",
+                reason="accepted_raw_packet", packet_time=stamp, rssi=rssi,
+            )
+        if previous is None and len(self._debug_sources) >= self.policy.max_sources * len(self.policy.identities):
+            oldest = min(self._debug_sources, key=lambda item: self._debug_sources[item]["last_seen"])
+            self._debug_sources.pop(oldest)
+        self._debug_sources[identity] = {"last_seen": stamp, "home": True, "scanner_name": name, "rssi": rssi}
+        self._debug_event(
+            "reception", timestamp=stamp, beacon=key, source=source, scanner_name=name,
+            packet_time=stamp, rssi=rssi, path=path,
+        )
+
+    def _debug_expire_sources(self, now: float) -> None:
+        if not self.debug_log.enabled:
+            return
+        for (key, source), observation in self._debug_sources.items():
+            if observation["home"] and now - observation["last_seen"] >= self.policy.timeout:
+                observation["home"] = False
+                self._debug_event(
+                    "source_presence", timestamp=observation["last_seen"] + self.policy.timeout,
+                    beacon=key, source=source, scanner_name=observation["scanner_name"],
+                    previous="home", state="not_home", reason="absence_timeout",
+                    derived=True, last_packet_time=observation["last_seen"], timeout=self.policy.timeout,
+                    rssi=observation["rssi"],
+                )
 
     @callback
     def _async_tick(self, _now: datetime) -> None:
         if not self._active:
             return
         self._async_poll_cache()
+        self._debug_expire_sources(self.policy.clock())
         self._async_publish_changes()
+        if self.debug_log.has_pending and (self._flush_task is None or self._flush_task.done()):
+            self._flush_task = self.hass.async_create_task(self.debug_log.async_flush())
 
     @callback
     def _async_poll_cache(self) -> None:
@@ -224,6 +355,16 @@ class AutoI4DCBLECoordinator:
         states = {key: self.policy.state(key) for key in self.policy.identities}
         if states == self._published_states:
             return
+        if self.debug_log.enabled:
+            for key, state in states.items():
+                if state != self._published_states[key]:
+                    reason = "accepted_raw_packet" if state == "home" else "absence_timeout"
+                    if state == "not_home" and not self.policy.snapshot()["beacons"][key]["ever_seen"]:
+                        reason = "receiver_activity_absence_baseline"
+                    self._debug_event(
+                        "presence", beacon=key, previous=self._published_states[key], state=state,
+                        reason=reason, derived=state == "not_home",
+                    )
         self._published_states = states
         for listener in tuple(self._listeners):
             listener()
@@ -238,13 +379,19 @@ class AutoI4DCBLECoordinator:
             for beacon in policy["beacons"].values()
             if beacon["absence_proof"] is not None
         )
-        sources = sorted(set(self._source_status) | bootstrap_sources)
+        arrivals = self.arrival_log.history()
+        debug_status = self.debug_log.snapshot(limit=0)
+        sources = sorted(set(self._source_status) | bootstrap_sources | {row["source"] for row in arrivals})
         aliases = {source: f"scanner_{index}" for index, source in enumerate(sources, 1)}
 
         def source_name(source: str) -> str:
             return aliases.get(source, "scanner") if redact else source
 
         if redact:
+            debug_status["files"] = ["**REDACTED**"] * len(debug_status["files"])
+            for row in arrivals:
+                row["source"] = source_name(row["source"])
+                row["scanner_name"] = "**REDACTED**" if row["scanner_name"] else None
             for beacon in policy["beacons"].values():
                 beacon["sources"] = {source_name(source): value for source, value in beacon["sources"].items()}
                 if beacon["absence_proof"] is not None:
@@ -279,5 +426,18 @@ class AutoI4DCBLECoordinator:
             "accepted_paths": dict(self._paths),
             "poll_errors": self._poll_errors,
             "last_poll_time": self._last_poll,
+            "advanced_logging": {
+                "enabled": self.arrival_log.enabled,
+                "history_limit": MAX_ARRIVAL_HISTORY,
+                "retention": "memory_only_until_disabled_or_integration_reload",
+                "meaning": "first_accepted_raw_receiver_for_not_home_to_home",
+                "arrivals": arrivals,
+                "debug_log": debug_status,
+            },
             "policy": policy,
         }
+
+    @callback
+    def async_log(self, *, limit: int = 100) -> dict[str, Any]:
+        """Return bounded in-memory debug events, without reading files or refreshing BLE."""
+        return self.debug_log.snapshot(limit=limit)

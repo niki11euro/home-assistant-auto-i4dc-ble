@@ -43,7 +43,7 @@
     "step": {
       "init": {
         "title": "Auto i4dc BLE einstellen",
-        "description": "Für die Park-Sendeblöcke alle 5 Sekunden werden 30 Sekunden empfohlen. Beim Speichern startet die Empfängerintegration neu; beide Tracker initialisieren sich erneut aus neuen Paketen.",
+        "description": "30 Sekunden Abwesenheitsfrist werden für die Park-Sendeblöcke alle 10 Sekunden empfohlen. Erweiterte Protokollierung ist standardmäßig aus und lässt sich ohne Empfänger-Neustart umschalten. Änderungen der Geräteparameter starten die Empfängerintegration neu.",
         "data": {
           "absence_timeout": "Abwesenheitsfrist (10–30 Sekunden)",
           "auto_uuid": "Auto – iBeacon-UUID",
@@ -51,7 +51,11 @@
           "auto_minor": "Auto – Minor",
           "kombi_uuid": "Kombi – iBeacon-UUID",
           "kombi_major": "Kombi – Major",
-          "kombi_minor": "Kombi – Minor"
+          "kombi_minor": "Kombi – Minor",
+          "advanced_logging": "Erweiterte Protokollierung einschalten"
+        },
+        "data_description": {
+          "advanced_logging": "Protokolliert alle von HA empfangenen und validierten Rohdatenmeldungen, je Empfänger Empfang/Timeout und die globale Anwesenheit. Lokal rotierend bis 15 MiB; Ausschalten beendet neue Aufzeichnungen, löscht aber keine Dateien. Keine Änderung der Anwesenheitsregeln oder Torsteuerung."
         }
       }
     },
@@ -72,11 +76,25 @@
   "services": {
     "get_status": {
       "name": "Empfangsstatus abrufen",
-      "description": "Liest aktive Version, Rohdaten-Unterstützung, Paketzähler, originale Empfangszeiten, Cache und Initialisierung der Tracker. Die Aktion ändert keinen Zustand.",
+      "description": "Liest Version, Rohdaten-Unterstützung, Paketzähler, originale Empfangszeiten, Cache und Initialisierung der Tracker. Bei erweiterter Protokollierung enthält die Antwort außerdem die letzten Rückkehr-Empfänger. Die Aktion ändert keinen Zustand.",
       "fields": {
         "config_entry_id": {
           "name": "Konfigurationseintrag",
           "description": "Optional; andernfalls werden alle Auto-i4dc-BLE-Empfänger ausgegeben."
+        }
+      }
+    },
+    "get_log": {
+      "name": "Erweitertes Empfangsprotokoll lesen",
+      "description": "Liest die letzten aufgezeichneten Diagnoseereignisse aus dem Arbeitsspeicher. Enthält private Quellen-IDs, Scannernamen und Anwesenheitszeiten. Die Aktion liest keine Logdateien und ändert keinen Zustand.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationseintrag",
+          "description": "Optional; andernfalls werden alle Auto-i4dc-BLE-Empfänger ausgegeben."
+        },
+        "limit": {
+          "name": "Maximale Ereignisanzahl",
+          "description": "1 bis 1000, standardmäßig 100; ältere Ereignisse stehen gegebenenfalls noch in den lokalen rotierenden JSONL-Dateien."
         }
       }
     }

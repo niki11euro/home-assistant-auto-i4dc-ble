@@ -5,3 +5,17 @@ get_status:
       selector:
         config_entry:
           integration: auto_i4dc_ble
+get_log:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: auto_i4dc_ble
+    limit:
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 1000
+          mode: box

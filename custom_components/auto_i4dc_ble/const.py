@@ -3,8 +3,10 @@
 DOMAIN = "auto_i4dc_ble"
 NAME = "Auto i4dc BLE"
 CONF_TIMEOUT = "absence_timeout"
+CONF_ADVANCED_LOGGING = "advanced_logging"
 DEFAULT_TIMEOUT = 30
 POLL_INTERVAL = 1
 SERVICE_GET_STATUS = "get_status"
-VERSION = "0.1.2"
+SERVICE_GET_LOG = "get_log"
+VERSION = "0.1.3"
 IMPLEMENTATION_ID = "independent-raw-packet-identity-bootstrap-v1"

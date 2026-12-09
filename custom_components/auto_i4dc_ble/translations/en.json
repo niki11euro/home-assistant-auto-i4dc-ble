@@ -1,0 +1,102 @@
+{
+  "title": "Auto i4dc BLE",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Auto i4dc BLE",
+        "description": "Observe two iBeacon identities through existing Home Assistant receivers. Private identifiers are configured only locally. This integration never controls a garage door.",
+        "data": {
+          "address": "Transmitter Bluetooth address",
+          "absence_timeout": "Absence timeout (10–30 seconds)",
+          "auto_uuid": "Car – iBeacon UUID",
+          "auto_major": "Car – major",
+          "auto_minor": "Car – minor",
+          "kombi_uuid": "Combined beacon – iBeacon UUID",
+          "kombi_major": "Combined beacon – major",
+          "kombi_minor": "Combined beacon – minor"
+        }
+      },
+      "reconfigure": {
+        "title": "Update private device parameters",
+        "description": "Observe two iBeacon identities through existing Home Assistant receivers. Private identifiers are configured only locally. This integration never controls a garage door.",
+        "data": {
+          "address": "Transmitter Bluetooth address",
+          "absence_timeout": "Absence timeout (10–30 seconds)",
+          "auto_uuid": "Car – iBeacon UUID",
+          "auto_major": "Car – major",
+          "auto_minor": "Car – minor",
+          "kombi_uuid": "Combined beacon – iBeacon UUID",
+          "kombi_major": "Combined beacon – major",
+          "kombi_minor": "Combined beacon – minor"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Auto i4dc BLE is already configured.",
+      "unique_id_mismatch": "The Bluetooth address must belong to the existing device."
+    },
+    "error": {
+      "invalid_configuration": "The private device parameters are incomplete or invalid."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Auto i4dc BLE options",
+        "description": "A 30-second absence timeout is recommended for parking bursts every 10 seconds. Advanced logging is off by default and can be toggled without restarting the receiver. Changing device parameters reloads the receiver integration.",
+        "data": {
+          "absence_timeout": "Absence timeout (10–30 seconds)",
+          "auto_uuid": "Car – iBeacon UUID",
+          "auto_major": "Car – major",
+          "auto_minor": "Car – minor",
+          "kombi_uuid": "Combined beacon – iBeacon UUID",
+          "kombi_major": "Combined beacon – major",
+          "kombi_minor": "Combined beacon – minor",
+          "advanced_logging": "Enable advanced logging"
+        },
+        "data_description": {
+          "advanced_logging": "Records all raw observations received and validated by HA, per-receiver reception/timeouts and global presence. Local rotating files are limited to 15 MiB; disabling stops new recording but does not delete files. Does not change presence rules or garage controls."
+        }
+      }
+    },
+    "error": {
+      "invalid_configuration": "The private Bluetooth or beacon parameters are incomplete or invalid."
+    }
+  },
+  "entity": {
+    "device_tracker": {
+      "auto": {
+        "name": "Car"
+      },
+      "kombi": {
+        "name": "Combined beacon"
+      }
+    }
+  },
+  "services": {
+    "get_status": {
+      "name": "Get receiver status",
+      "description": "Read the running version, raw receiver support, packet counts, original reception times, cache and tracker readiness. With advanced logging enabled, the response also includes recent return receivers. This action never changes state.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Configuration entry",
+          "description": "Optional; otherwise return all Auto i4dc BLE receivers."
+        }
+      }
+    },
+    "get_log": {
+      "name": "Read advanced reception log",
+      "description": "Read the latest recorded diagnostic events from memory. Contains private source IDs, scanner names and presence times. This action does not read log files or change state.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Configuration entry",
+          "description": "Optional; otherwise return all Auto i4dc BLE receivers."
+        },
+        "limit": {
+          "name": "Maximum event count",
+          "description": "1 to 1000, default 100; older events may still be available in the local rotating JSONL files."
+        }
+      }
+    }
+  }
+}
